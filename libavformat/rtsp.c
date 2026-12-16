@@ -85,6 +85,7 @@ const AVOption ff_rtsp_options[] = {
     FF_RTP_FLAG_OPTS(RTSPState, rtp_muxer_flags),
     { "rtsp_scale", "set rtsp scale", OFFSET(rtsp_scale), AV_OPT_TYPE_FLOAT, {.dbl = 0.0 }, 0.0, 8.0, DEC},
     { "rtsp_speed", "set rtsp speed", OFFSET(rtsp_speed), AV_OPT_TYPE_FLOAT, {.dbl = 0.0 }, 0.0, 8.0, DEC},
+    { "rtsp_start_clock", "start playback at this recording time, e.g. 20261216T140923.000Z", OFFSET(start_clock), AV_OPT_TYPE_STRING, {.str = NULL}, 0, 0, DEC },
     { "vivotek_rtsp_speed", "set vivotek rtsp speed", OFFSET(vivotek_rtsp_speed), AV_OPT_TYPE_FLOAT, {.dbl = 0.0 }, 0.0, 8.0, DEC},
     { "rtsp_transport", "set RTSP transport protocols", OFFSET(lower_transport_mask), AV_OPT_TYPE_FLAGS, {.i64 = 0}, INT_MIN, INT_MAX, DEC|ENC, "rtsp_transport" }, \
     { "udp", "UDP", 0, AV_OPT_TYPE_CONST, {.i64 = 1 << RTSP_LOWER_TRANSPORT_UDP}, 0, 0, DEC|ENC, "rtsp_transport" }, \

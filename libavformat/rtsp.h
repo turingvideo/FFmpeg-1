@@ -361,6 +361,12 @@ typedef struct RTSPState {
     float vivotek_rtsp_speed;
 
     /**
+     * Recording time (RFC 2326 clock value) PLAY starts from instead of npt,
+     * until a seek asks for an npt position.
+     */
+    char *start_clock;
+
+    /**
      * A mask with all requested transport methods
      */
     int lower_transport_mask;
