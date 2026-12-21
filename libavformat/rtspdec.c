@@ -562,10 +562,13 @@ static int rtsp_read_play(AVFormatContext *s)
         if (rt->state == RTSP_STATE_PAUSED) {
             cmd[0] = 0;
         } else {
-            snprintf(cmd, sizeof(cmd),
-                     "Range: npt=%"PRId64".%03"PRId64"-\r\n",
-                     rt->seek_timestamp / AV_TIME_BASE,
-                     rt->seek_timestamp / (AV_TIME_BASE / 1000) % 1000);
+            if (rt->start_clock && *rt->start_clock)
+                snprintf(cmd, sizeof(cmd), "Range: clock=%s-\r\n", rt->start_clock);
+            else
+                snprintf(cmd, sizeof(cmd),
+                         "Range: npt=%"PRId64".%03"PRId64"-\r\n",
+                         rt->seek_timestamp / AV_TIME_BASE,
+                         rt->seek_timestamp / (AV_TIME_BASE / 1000) % 1000);
             if (rt->rtsp_scale > 0) { // Set speed
                 av_strlcatf(cmd, sizeof(cmd), "Scale: %.1f\r\n", rt->rtsp_scale);
             } else if (rt->rtsp_speed > 0) { // Set speed
@@ -977,6 +980,7 @@ static int rtsp_read_seek(AVFormatContext *s, int stream_index,
     rt->seek_timestamp = av_rescale_q(timestamp,
                                       s->streams[stream_index]->time_base,
                                       AV_TIME_BASE_Q);
+    av_freep(&rt->start_clock);
     switch(rt->state) {
     default:
     case RTSP_STATE_IDLE:
