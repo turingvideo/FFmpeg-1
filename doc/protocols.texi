@@ -858,6 +858,12 @@ overrides the parameter specified in the URI.
 @item rtmp_buffer
 Set the client buffer time in milliseconds. The default is 3000.
 
+@item rtmp_chunk_size
+Set the size in bytes of the chunks sent when publishing. It is announced to
+the server when connecting. The default is 0, which starts with 128 and then
+uses the size the server announces for its own direction, if any. A larger
+value, such as 65536, needs far fewer system calls.
+
 @item rtmp_conn
 Extra arbitrary AMF connection parameters, parsed from a string,
 e.g. like @code{B:1 S:authMe O:1 NN:code:1.23 NS:flag:ok O:0}.
