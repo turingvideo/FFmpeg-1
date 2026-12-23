@@ -222,6 +222,11 @@ static void init_rtp_handler(const RTPDynamicProtocolHandler *handler,
     AVCodecParameters *par = st ? st->codecpar : NULL;
     if (!handler)
         return;
+    if (rtsp_st->dynamic_protocol_context) {
+        if (rtsp_st->dynamic_handler->close)
+            rtsp_st->dynamic_handler->close(rtsp_st->dynamic_protocol_context);
+        av_freep(&rtsp_st->dynamic_protocol_context);
+    }
     if (par)
         par->codec_id          = handler->codec_id;
     rtsp_st->dynamic_handler = handler;
@@ -2260,6 +2265,8 @@ int ff_rtsp_fetch_packet(AVFormatContext *s, AVPacket *pkt)
     }
 
 redo:
+    /* a packet that failed to parse may already carry side data */
+    av_packet_unref(pkt);
     if (rt->transport == RTSP_TRANSPORT_RTP) {
         int i;
         int64_t first_queue_time = 0;
