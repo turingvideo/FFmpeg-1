@@ -185,6 +185,11 @@ struct RTPDemuxContext {
     unsigned int last_octet_count;
     int64_t last_feedback_time;
 
+    /** H.264 or HEVC access unit that is being put together from its RTP packets,
+     *  NULL to return the data of each RTP packet by itself. */
+    AVPacket *au;
+    uint32_t au_timestamp;
+
     /* dynamic payload stuff */
     const RTPDynamicProtocolHandler *handler;
     PayloadContext *dynamic_protocol_context;

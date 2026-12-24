@@ -72,6 +72,12 @@ enum RTMPPacketSize {
 };
 
 /**
+ * bytes allocated in front of RTMPPacket.data, so that the chunk header can be
+ * put there and sent together with the payload
+ */
+#define RTMP_HEADROOM 32
+
+/**
  * structure for holding RTMP packets
  */
 typedef struct RTMPPacket {
@@ -98,6 +104,13 @@ typedef struct RTMPPacket {
  */
 int ff_rtmp_packet_create(RTMPPacket *pkt, int channel_id, RTMPPacketType type,
                           int timestamp, int size);
+
+/**
+ * Change the payload size of an RTMP packet, keeping its contents.
+ *
+ * The payload is freed if this fails.
+ */
+int ff_rtmp_packet_resize(RTMPPacket *pkt, int size);
 
 /**
  * Free RTMP packet.

@@ -306,9 +306,10 @@ int ff_rtmp_packet_write(URLContext *h, RTMPPacket *pkt,
                          int chunk_size, RTMPPacket **prev_pkt_ptr,
                          int *nb_prev_pkt)
 {
-    uint8_t pkt_hdr[16], *p = pkt_hdr;
+    uint8_t pkt_hdr[RTMP_HEADROOM], *p = pkt_hdr;
     int mode = RTMP_PS_TWELVEBYTES;
-    int off = 0;
+    int hdr_size;
+    int off;
     int written = 0;
     int ret;
     RTMPPacket *prev_pkt;
@@ -374,44 +375,55 @@ int ff_rtmp_packet_write(URLContext *h, RTMPPacket *pkt,
     prev_pkt[pkt->channel_id].ts_field   = pkt->ts_field;
     prev_pkt[pkt->channel_id].extra      = pkt->extra;
 
-    // FIXME:
-    // Writing packets is currently not optimized to minimize system calls.
-    // Since system calls flush on exit which we cannot change in a system-independant way.
-    // We should fix this behavior and by writing packets in a single or in as few as possible system calls.
-    // Protocols like TCP and RTMP should benefit from this when enabling TCP_NODELAY.
-
-    if ((ret = ffurl_write(h, pkt_hdr, p - pkt_hdr)) < 0)
+    // Send the header and the first chunk with a single system call
+    hdr_size = p - pkt_hdr;
+    off      = FFMIN(chunk_size, pkt->size);
+    p        = pkt_hdr;
+    if (off) {
+        p = pkt->data - hdr_size;
+        memcpy(p, pkt_hdr, hdr_size);
+    }
+    if ((ret = ffurl_write(h, p, hdr_size + off)) < 0)
         return ret;
-    written = p - pkt_hdr + pkt->size;
+    written = hdr_size + pkt->size;
     while (off < pkt->size) {
         int towrite = FFMIN(chunk_size, pkt->size - off);
+        uint8_t marker = 0xC0 | pkt->channel_id;
+        if ((ret = ffurl_write(h, &marker, 1)) < 0)
+            return ret;
+        written++;
+        if (pkt->ts_field == 0xFFFFFF) {
+            uint8_t ts_header[4];
+            AV_WB32(ts_header, timestamp);
+            if ((ret = ffurl_write(h, ts_header, 4)) < 0)
+                return ret;
+            written += 4;
+        }
         if ((ret = ffurl_write(h, pkt->data + off, towrite)) < 0)
             return ret;
         off += towrite;
-        if (off < pkt->size) {
-            uint8_t marker = 0xC0 | pkt->channel_id;
-            if ((ret = ffurl_write(h, &marker, 1)) < 0)
-                return ret;
-            written++;
-            if (pkt->ts_field == 0xFFFFFF) {
-                uint8_t ts_header[4];
-                AV_WB32(ts_header, timestamp);
-                if ((ret = ffurl_write(h, ts_header, 4)) < 0)
-                    return ret;
-                written += 4;
-            }
-        }
     }
     return written;
+}
+
+int ff_rtmp_packet_resize(RTMPPacket *pkt, int size)
+{
+    uint8_t *base = pkt->data ? pkt->data - RTMP_HEADROOM : NULL;
+    int ret = av_reallocp(&base, RTMP_HEADROOM + size);
+
+    pkt->data = base ? base + RTMP_HEADROOM : NULL;
+    pkt->size = base ? size : 0;
+    return ret;
 }
 
 int ff_rtmp_packet_create(RTMPPacket *pkt, int channel_id, RTMPPacketType type,
                           int timestamp, int size)
 {
+    pkt->data = NULL;
     if (size) {
-        pkt->data = av_realloc(NULL, size);
-        if (!pkt->data)
-            return AVERROR(ENOMEM);
+        int ret;
+        if ((ret = ff_rtmp_packet_resize(pkt, size)) < 0)
+            return ret;
     }
     pkt->size       = size;
     pkt->channel_id = channel_id;
@@ -427,7 +439,9 @@ void ff_rtmp_packet_destroy(RTMPPacket *pkt)
 {
     if (!pkt)
         return;
-    av_freep(&pkt->data);
+    if (pkt->data)
+        av_free(pkt->data - RTMP_HEADROOM);
+    pkt->data = NULL;
     pkt->size = 0;
 }
 

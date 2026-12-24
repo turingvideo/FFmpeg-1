@@ -101,6 +101,7 @@ const AVOption ff_rtsp_options[] = {
     { "listen", "wait for incoming connections", 0, AV_OPT_TYPE_CONST, {.i64 = RTSP_FLAG_LISTEN}, 0, 0, DEC, "rtsp_flags" },
     { "prefer_tcp", "try RTP via TCP first, if available", 0, AV_OPT_TYPE_CONST, {.i64 = RTSP_FLAG_PREFER_TCP}, 0, 0, DEC|ENC, "rtsp_flags" },
     { "satip_raw", "export raw MPEG-TS stream instead of demuxing", 0, AV_OPT_TYPE_CONST, {.i64 = RTSP_FLAG_SATIP_RAW}, 0, 0, DEC, "rtsp_flags" },
+    { "whole_frames", "trust the RTP marker bit to end H.264 and HEVC access units", 0, AV_OPT_TYPE_CONST, {.i64 = RTSP_FLAG_WHOLE_FRAMES}, 0, 0, DEC, "rtsp_flags" },
     RTSP_MEDIATYPE_OPTS("allowed_media_types", "set media types to accept from the server"),
     { "min_port", "set minimum local UDP port", OFFSET(rtp_port_min), AV_OPT_TYPE_INT, {.i64 = RTSP_RTP_PORT_MIN}, 0, 65535, DEC|ENC },
     { "max_port", "set maximum local UDP port", OFFSET(rtp_port_max), AV_OPT_TYPE_INT, {.i64 = RTSP_RTP_PORT_MAX}, 0, 65535, DEC|ENC },
@@ -884,6 +885,13 @@ int ff_rtsp_open_transport_ctx(AVFormatContext *s, RTSPStream *rtsp_st)
             ff_rtp_parse_set_dynamic_protocol(rtsp_st->transport_priv,
                                               rtsp_st->dynamic_protocol_context,
                                               rtsp_st->dynamic_handler);
+            if (rt->rtsp_flags & RTSP_FLAG_WHOLE_FRAMES && st &&
+                (st->codecpar->codec_id == AV_CODEC_ID_H264 ||
+                 st->codecpar->codec_id == AV_CODEC_ID_HEVC)) {
+                if (!(rtpctx->au = av_packet_alloc()))
+                    return AVERROR(ENOMEM);
+                ffstream(st)->need_parsing = AVSTREAM_PARSE_HEADERS;
+            }
         }
         if (rtsp_st->crypto_suite[0])
             ff_rtp_parse_set_crypto(rtsp_st->transport_priv,
@@ -1207,7 +1215,6 @@ start:
     line_count = 0;
     request = 0;
     content = NULL;
-    memset(reply, 0, sizeof(*reply));
 
     /* parse reply (XXX: use buffers) */
     rt->last_reply[0] = '\0';
@@ -1215,9 +1222,11 @@ start:
         q = buf;
         for (;;) {
             ret = ffurl_read_complete(rt->rtsp_hd, &ch, 1);
-            av_log(s, AV_LOG_TRACE, "ret=%d c=%02x [%c]\n", ret, ch, ch);
-            if (ret != 1)
+            ff_dlog(s, "ret=%d c=%02x [%c]\n", ret, ch, ch);
+            if (ret != 1) {
+                memset(reply, 0, sizeof(*reply));
                 return ret < 0 ? ret : AVERROR(EIO);
+            }
             if (ch == '\n')
                 break;
             if (ch == '$' && q == buf) {
@@ -1225,8 +1234,10 @@ start:
                     return 1;
                 } else {
                     ret = ff_rtsp_skip_packet(s);
-                    if (ret < 0)
+                    if (ret < 0) {
+                        memset(reply, 0, sizeof(*reply));
                         return ret;
+                    }
                 }
             } else if (ch != '\r') {
                 if ((q - buf) < sizeof(buf) - 1)
@@ -1236,6 +1247,10 @@ start:
         *q = '\0';
 
         av_log(s, AV_LOG_TRACE, "line='%s'\n", buf);
+
+        // Not before the loop: interleaved data gets here for every RTP packet
+        if (line_count == 0)
+            memset(reply, 0, sizeof(*reply));
 
         /* test if last line */
         if (buf[0] == '\0')

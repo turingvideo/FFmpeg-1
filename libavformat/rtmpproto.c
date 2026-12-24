@@ -3037,12 +3037,11 @@ static int rtmp_write(URLContext *s, const uint8_t *buf, int size)
                     if (!strcmp(commandbuffer, "onMetaData") ||
                         !strcmp(commandbuffer, "|RtmpSampleAccess")) {
                         uint8_t *ptr;
-                        if ((ret = av_reallocp(&rt->out_pkt.data, rt->out_pkt.size + 16)) < 0) {
+                        if ((ret = ff_rtmp_packet_resize(&rt->out_pkt, rt->out_pkt.size + 16)) < 0) {
                             rt->flv_size = rt->flv_off = rt->flv_header_bytes = 0;
                             return ret;
                         }
-                        memmove(rt->out_pkt.data + 16, rt->out_pkt.data, rt->out_pkt.size);
-                        rt->out_pkt.size += 16;
+                        memmove(rt->out_pkt.data + 16, rt->out_pkt.data, rt->out_pkt.size - 16);
                         ptr = rt->out_pkt.data;
                         ff_amf_write_string(&ptr, "@setDataFrame");
                     }

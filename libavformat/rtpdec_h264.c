@@ -211,6 +211,7 @@ int ff_h264_handle_aggregated_packet(AVFormatContext *ctx, PayloadContext *data,
     int pass         = 0;
     int total_length = 0;
     uint8_t *dst     = NULL;
+    int pos          = pkt->size;
     int ret;
 
     // first we are going to figure out the total size
@@ -252,9 +253,9 @@ int ff_h264_handle_aggregated_packet(AVFormatContext *ctx, PayloadContext *data,
         if (pass == 0) {
             /* now we know the total size of the packet (with the
              * start sequences added) */
-            if ((ret = av_new_packet(pkt, total_length)) < 0)
+            if ((ret = av_grow_packet(pkt, total_length)) < 0)
                 return ret;
-            dst = pkt->data;
+            dst = pkt->data + pos;
         }
     }
 
@@ -267,10 +268,10 @@ int ff_h264_handle_frag_packet(AVPacket *pkt, const uint8_t *buf, int len,
 {
     int ret;
     int tot_len = len;
-    int pos = 0;
+    int pos = pkt->size;
     if (start_bit)
         tot_len += sizeof(start_sequence) + nal_header_len;
-    if ((ret = av_new_packet(pkt, tot_len)) < 0)
+    if ((ret = av_grow_packet(pkt, tot_len)) < 0)
         return ret;
     if (start_bit) {
         memcpy(pkt->data + pos, start_sequence, sizeof(start_sequence));
@@ -316,6 +317,7 @@ static int h264_handle_packet(AVFormatContext *ctx, PayloadContext *data,
 {
     uint8_t nal;
     uint8_t type;
+    int pos = pkt->size;
     int result = 0;
 
     if (!len) {
@@ -332,10 +334,10 @@ static int h264_handle_packet(AVFormatContext *ctx, PayloadContext *data,
     switch (type) {
     case 0:                    // undefined, but pass them through
     case 1:
-        if ((result = av_new_packet(pkt, len + sizeof(start_sequence))) < 0)
+        if ((result = av_grow_packet(pkt, len + sizeof(start_sequence))) < 0)
             return result;
-        memcpy(pkt->data, start_sequence, sizeof(start_sequence));
-        memcpy(pkt->data + sizeof(start_sequence), buf, len);
+        memcpy(pkt->data + pos, start_sequence, sizeof(start_sequence));
+        memcpy(pkt->data + pos + sizeof(start_sequence), buf, len);
         COUNT_NAL_TYPE(data, nal);
         break;
 

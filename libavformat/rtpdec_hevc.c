@@ -183,6 +183,7 @@ static int hevc_handle_packet(AVFormatContext *ctx, PayloadContext *rtp_hevc_ctx
     int tid, lid, nal_type;
     int first_fragment, last_fragment, fu_type;
     uint8_t new_nal_header[2];
+    int pos = pkt->size;
     int res = 0;
 
     /* sanity check for size of input packet: 1 byte payload at least */
@@ -240,12 +241,12 @@ static int hevc_handle_packet(AVFormatContext *ctx, PayloadContext *rtp_hevc_ctx
     /* single NAL unit packet */
     default:
         /* create A/V packet */
-        if ((res = av_new_packet(pkt, sizeof(start_sequence) + len)) < 0)
+        if ((res = av_grow_packet(pkt, sizeof(start_sequence) + len)) < 0)
             return res;
         /* A/V packet: copy start sequence */
-        memcpy(pkt->data, start_sequence, sizeof(start_sequence));
+        memcpy(pkt->data + pos, start_sequence, sizeof(start_sequence));
         /* A/V packet: copy NAL unit data */
-        memcpy(pkt->data + sizeof(start_sequence), buf, len);
+        memcpy(pkt->data + pos + sizeof(start_sequence), buf, len);
 
         break;
     /* aggregated packet (AP) - with two or more NAL units */
