@@ -42,6 +42,9 @@ typedef struct TCPContext {
     int recv_buffer_size;
     int send_buffer_size;
     int tcp_nodelay;
+    int read_ahead_size;
+    uint8_t *read_ahead;        ///< received but not yet returned to the caller
+    int read_ahead_pos, read_ahead_len;
 #if !HAVE_WINSOCK2_H
     int tcp_mss;
 #endif /* !HAVE_WINSOCK2_H */
@@ -56,6 +59,7 @@ static const AVOption options[] = {
     { "listen_timeout",  "Connection awaiting timeout (in milliseconds)",      OFFSET(listen_timeout), AV_OPT_TYPE_INT, { .i64 = -1 },         -1, INT_MAX, .flags = D|E },
     { "send_buffer_size", "Socket send buffer size (in bytes)",                OFFSET(send_buffer_size), AV_OPT_TYPE_INT, { .i64 = -1 },         -1, INT_MAX, .flags = D|E },
     { "recv_buffer_size", "Socket receive buffer size (in bytes)",             OFFSET(recv_buffer_size), AV_OPT_TYPE_INT, { .i64 = -1 },         -1, INT_MAX, .flags = D|E },
+    { "read_ahead_size", "Serve small reads from a buffer of this size (in bytes)", OFFSET(read_ahead_size), AV_OPT_TYPE_INT, { .i64 = 0 },     0, INT_MAX, .flags = D },
     { "tcp_nodelay", "Use TCP_NODELAY to disable nagle's algorithm",           OFFSET(tcp_nodelay), AV_OPT_TYPE_BOOL, { .i64 = 0 },             0, 1, .flags = D|E },
 #if !HAVE_WINSOCK2_H
     { "tcp_mss",     "Maximum segment size for outgoing TCP packets",          OFFSET(tcp_mss),     AV_OPT_TYPE_INT, { .i64 = -1 },         -1, INT_MAX, .flags = D|E },
@@ -137,6 +141,9 @@ static int tcp_open(URLContext *h, const char *uri, int flags)
         }
         if (av_find_info_tag(buf, sizeof(buf), "tcp_nodelay", p)) {
             s->tcp_nodelay = strtol(buf, NULL, 10);
+        }
+        if (av_find_info_tag(buf, sizeof(buf), "read_ahead_size", p)) {
+            s->read_ahead_size = strtol(buf, NULL, 10);
         }
     }
     if (s->rw_timeout >= 0) {
@@ -237,17 +244,33 @@ static int tcp_accept(URLContext *s, URLContext **c)
 static int tcp_read(URLContext *h, uint8_t *buf, int size)
 {
     TCPContext *s = h->priv_data;
-    int ret;
+    int buffered = size < s->read_ahead_size;
+    int ret = s->read_ahead_len - s->read_ahead_pos;
 
-    if (!(h->flags & AVIO_FLAG_NONBLOCK)) {
-        ret = ff_network_wait_fd_timeout(s->fd, 0, h->rw_timeout, &h->interrupt_callback);
-        if (ret)
+    if (ret <= 0) {
+        if (buffered && !s->read_ahead &&
+            !(s->read_ahead = av_malloc(s->read_ahead_size)))
+            return AVERROR(ENOMEM);
+        if (!(h->flags & AVIO_FLAG_NONBLOCK)) {
+            ret = ff_network_wait_fd_timeout(s->fd, 0, h->rw_timeout, &h->interrupt_callback);
+            if (ret)
+                return ret;
+        }
+        ret = recv(s->fd, buffered ? s->read_ahead : buf,
+                   buffered ? s->read_ahead_size : size, 0);
+        if (ret == 0)
+            return AVERROR_EOF;
+        if (ret < 0)
+            return ff_neterrno();
+        if (!buffered)
             return ret;
+        s->read_ahead_pos = 0;
+        s->read_ahead_len = ret;
     }
-    ret = recv(s->fd, buf, size, 0);
-    if (ret == 0)
-        return AVERROR_EOF;
-    return ret < 0 ? ff_neterrno() : ret;
+    ret = FFMIN(ret, size);
+    memcpy(buf, s->read_ahead + s->read_ahead_pos, ret);
+    s->read_ahead_pos += ret;
+    return ret;
 }
 
 static int tcp_write(URLContext *h, const uint8_t *buf, int size)
@@ -283,6 +306,7 @@ static int tcp_shutdown(URLContext *h, int flags)
 static int tcp_close(URLContext *h)
 {
     TCPContext *s = h->priv_data;
+    av_freep(&s->read_ahead);
     closesocket(s->fd);
     return 0;
 }
