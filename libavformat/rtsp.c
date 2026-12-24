@@ -1207,7 +1207,6 @@ start:
     line_count = 0;
     request = 0;
     content = NULL;
-    memset(reply, 0, sizeof(*reply));
 
     /* parse reply (XXX: use buffers) */
     rt->last_reply[0] = '\0';
@@ -1216,8 +1215,10 @@ start:
         for (;;) {
             ret = ffurl_read_complete(rt->rtsp_hd, &ch, 1);
             av_log(s, AV_LOG_TRACE, "ret=%d c=%02x [%c]\n", ret, ch, ch);
-            if (ret != 1)
+            if (ret != 1) {
+                memset(reply, 0, sizeof(*reply));
                 return ret < 0 ? ret : AVERROR(EIO);
+            }
             if (ch == '\n')
                 break;
             if (ch == '$' && q == buf) {
@@ -1236,6 +1237,10 @@ start:
         *q = '\0';
 
         av_log(s, AV_LOG_TRACE, "line='%s'\n", buf);
+
+        // Not before the loop: interleaved data gets here for every RTP packet
+        if (line_count == 0)
+            memset(reply, 0, sizeof(*reply));
 
         /* test if last line */
         if (buf[0] == '\0')

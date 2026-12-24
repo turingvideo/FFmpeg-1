@@ -36,6 +36,7 @@
 
 /* SDP out-of-band signaling data */
 struct PayloadContext {
+    RTPFragment frag;
     int using_donl_field;
     int profile_id;
     uint8_t *sps, *pps, *vps, *sei;
@@ -321,7 +322,8 @@ static int hevc_handle_packet(AVFormatContext *ctx, PayloadContext *rtp_hevc_ctx
         new_nal_header[0] = (rtp_pl[0] & 0x81) | (fu_type << 1);
         new_nal_header[1] = rtp_pl[1];
 
-        res = ff_h264_handle_frag_packet(pkt, buf, len, first_fragment,
+        res = ff_h264_handle_frag_packet(&rtp_hevc_ctx->frag, pkt, buf, len,
+                                         first_fragment, last_fragment,
                                          new_nal_header, sizeof(new_nal_header));
 
         break;
@@ -338,6 +340,11 @@ static int hevc_handle_packet(AVFormatContext *ctx, PayloadContext *rtp_hevc_ctx
     return res;
 }
 
+static void hevc_close_context(PayloadContext *data)
+{
+    av_freep(&data->frag.data);
+}
+
 const RTPDynamicProtocolHandler ff_hevc_dynamic_handler = {
     .enc_name         = "H265",
     .codec_type       = AVMEDIA_TYPE_VIDEO,
@@ -345,5 +352,6 @@ const RTPDynamicProtocolHandler ff_hevc_dynamic_handler = {
     .need_parsing     = AVSTREAM_PARSE_FULL,
     .priv_data_size   = sizeof(PayloadContext),
     .parse_sdp_a_line = hevc_parse_sdp_line,
+    .close            = hevc_close_context,
     .parse_packet     = hevc_handle_packet,
 };

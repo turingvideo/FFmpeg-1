@@ -117,6 +117,8 @@ typedef struct FLVContext {
     double framerate;
     AVCodecParameters *data_par;
 
+    NALUList nalu_list; ///< NAL units of the current packet
+
     int flags;
 } FLVContext;
 
@@ -832,7 +834,7 @@ static int flv_write_packet(AVFormatContext *s, AVPacket *pkt)
     FLVStreamContext *sc = s->streams[pkt->stream_index]->priv_data;
     unsigned ts;
     int size = pkt->size;
-    uint8_t *data = NULL;
+    int annexb = 0;
     int flags = -1, flags_size, ret = 0;
     int64_t cur_offset = avio_tell(pb);
 
@@ -912,18 +914,15 @@ static int flv_write_packet(AVFormatContext *s, AVPacket *pkt)
         return AVERROR(EINVAL);
     }
 
-    if (par->codec_id == AV_CODEC_ID_H264 || par->codec_id == AV_CODEC_ID_MPEG4) {
+    if (par->codec_id == AV_CODEC_ID_H264 || par->codec_id == AV_CODEC_ID_HEVC ||
+        par->codec_id == AV_CODEC_ID_MPEG4) {
         /* check if extradata looks like mp4 formatted */
-        if (par->extradata_size > 0 && *(uint8_t*)par->extradata != 1)
-            if ((ret = ff_avc_parse_nal_units_buf(pkt->data, &data, &size)) < 0)
-                return ret;
-    }
-    //hevc
-    else if(par->codec_id == AV_CODEC_ID_HEVC)
-    {
-        if (par->extradata_size > 0 && *(uint8_t*)par->extradata != 1)
-            if ((ret = ff_hevc_annexb2mp4_buf(pkt->data, &data, &size,0,NULL)) < 0)
-                return ret;
+        annexb = par->extradata_size > 0 && *(uint8_t*)par->extradata != 1;
+        if (annexb) {
+            size = ff_nal_units_create_list(&flv->nalu_list, pkt->data, size);
+            if (size < 0)
+                return size;
+        }
     }
     else if (par->codec_id == AV_CODEC_ID_AAC && pkt->size > 2 &&
                (AV_RB16(pkt->data) & 0xfff0) == 0xfff0) {
@@ -976,7 +975,7 @@ static int flv_write_packet(AVFormatContext *s, AVPacket *pkt)
             avio_w8(pb, AMF_END_OF_OBJECT);
         } else {
             // just pass the metadata through
-            avio_write(pb, data ? data : pkt->data, size);
+            avio_write(pb, pkt->data, size);
         }
         /* write total size of tag */
         data_size = avio_tell(pb) - metadata_size_pos;
@@ -1004,7 +1003,10 @@ static int flv_write_packet(AVFormatContext *s, AVPacket *pkt)
             avio_wb24(pb, pkt->pts - pkt->dts);
         }
 
-        avio_write(pb, data ? data : pkt->data, size);
+        if (annexb)
+            ff_nal_units_write_list(&flv->nalu_list, pb, pkt->data);
+        else
+            avio_write(pb, pkt->data, size);
 
         avio_wb32(pb, size + flags_size + 11); // previous tag size
         flv->duration = FFMAX(flv->duration,
@@ -1039,8 +1041,6 @@ static int flv_write_packet(AVFormatContext *s, AVPacket *pkt)
         }
     }
 fail:
-    av_free(data);
-
     return ret;
 }
 
@@ -1068,6 +1068,7 @@ static void flv_deinit(AVFormatContext *s)
     }
     flv->filepositions = flv->head_filepositions = NULL;
     flv->filepositions_count = 0;
+    av_freep(&flv->nalu_list.nalus);
 }
 
 static const AVOption options[] = {
