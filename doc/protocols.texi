@@ -1801,6 +1801,11 @@ than this time interval, raise error.
 @item listen_timeout=@var{milliseconds}
 Set listen timeout, expressed in milliseconds.
 
+@item read_ahead_size=@var{bytes}
+Receive up to @var{bytes} at once and serve smaller reads from that buffer, to
+save system calls. The socket can then look idle to poll() while data is still
+buffered. Disabled by default.
+
 @item recv_buffer_size=@var{bytes}
 Set receive buffer size, expressed bytes.
 

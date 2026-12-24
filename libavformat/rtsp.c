@@ -58,6 +58,10 @@
 #define READ_PACKET_TIMEOUT_S 10
 #define RECVBUF_SIZE 10 * RTP_MAX_PACKET_LENGTH
 #define DEFAULT_REORDERING_DELAY 100000
+/* Interleaved packets are read as 1 + 3 + payload bytes; buffer them so that
+ * each one does not cost three poll() + recv() pairs. Only for TCP transport:
+ * with UDP the RTSP socket itself is polled, which cannot see buffered data. */
+#define RTSP_TCP_READ_AHEAD_SIZE 16384
 
 #define OFFSET(x) offsetof(RTSPState, x)
 #define DEC AV_OPT_FLAG_DECODING_PARAM
@@ -1926,7 +1930,9 @@ redirect:
         /* open the tcp connection */
         ff_url_join(tcpname, sizeof(tcpname), lower_rtsp_proto, NULL,
                     host, port,
-                    "?timeout=%"PRId64, rt->stimeout);
+                    "?timeout=%"PRId64"&read_ahead_size=%d", rt->stimeout,
+                    lower_transport_mask == 1 << RTSP_LOWER_TRANSPORT_TCP ?
+                    RTSP_TCP_READ_AHEAD_SIZE : 0);
         if ((ret = ffurl_open_whitelist(&rt->rtsp_hd, tcpname, AVIO_FLAG_READ_WRITE,
                        &s->interrupt_callback, NULL, s->protocol_whitelist, s->protocol_blacklist, NULL)) < 0) {
             err = ret;
