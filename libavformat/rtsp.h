@@ -450,6 +450,8 @@ typedef struct RTSPState {
                                           address of received packets. */
 #define RTSP_FLAG_PREFER_TCP  0x10   /**< Try RTP via TCP first if possible. */
 #define RTSP_FLAG_SATIP_RAW   0x20   /**< Export SAT>IP stream as raw MPEG-TS */
+#define RTSP_FLAG_WHOLE_FRAMES 0x40  /**< Find the end of H.264 and HEVC access
+                                          units by the RTP marker bit. */
 
 typedef struct RTSPSource {
     char addr[128]; /**< Source-specific multicast include source IP address (from SDP content) */

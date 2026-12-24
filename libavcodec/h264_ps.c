@@ -751,6 +751,7 @@ int ff_h264_decode_picture_parameter_set(GetBitContext *gb, AVCodecContext *avct
     const SPS *sps;
     unsigned int pps_id = get_ue_golomb(gb);
     PPS *pps;
+    const size_t pps_size = ps->no_dequant ? offsetof(PPS, dequant4_buffer) : sizeof(*pps);
     int qp_bd_offset;
     int bits_left;
     int ret;
@@ -760,10 +761,10 @@ int ff_h264_decode_picture_parameter_set(GetBitContext *gb, AVCodecContext *avct
         return AVERROR_INVALIDDATA;
     }
 
-    pps = av_mallocz(sizeof(*pps));
+    pps = av_mallocz(pps_size);
     if (!pps)
         return AVERROR(ENOMEM);
-    pps_buf = av_buffer_create((uint8_t*)pps, sizeof(*pps),
+    pps_buf = av_buffer_create((uint8_t*)pps, pps_size,
                                pps_free, NULL, 0);
     if (!pps_buf) {
         av_freep(&pps);
@@ -873,7 +874,8 @@ int ff_h264_decode_picture_parameter_set(GetBitContext *gb, AVCodecContext *avct
     build_qp_table(pps, 1, pps->chroma_qp_index_offset[1],
                    sps->bit_depth_luma);
 
-    init_dequant_tables(pps, sps);
+    if (!ps->no_dequant)
+        init_dequant_tables(pps, sps);
 
     if (pps->chroma_qp_index_offset[0] != pps->chroma_qp_index_offset[1])
         pps->chroma_qp_diff = 1;

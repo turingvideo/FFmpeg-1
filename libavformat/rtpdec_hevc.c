@@ -36,7 +36,6 @@
 
 /* SDP out-of-band signaling data */
 struct PayloadContext {
-    RTPFragment frag;
     int using_donl_field;
     int profile_id;
     uint8_t *sps, *pps, *vps, *sei;
@@ -184,6 +183,7 @@ static int hevc_handle_packet(AVFormatContext *ctx, PayloadContext *rtp_hevc_ctx
     int tid, lid, nal_type;
     int first_fragment, last_fragment, fu_type;
     uint8_t new_nal_header[2];
+    int pos = pkt->size;
     int res = 0;
 
     /* sanity check for size of input packet: 1 byte payload at least */
@@ -241,12 +241,12 @@ static int hevc_handle_packet(AVFormatContext *ctx, PayloadContext *rtp_hevc_ctx
     /* single NAL unit packet */
     default:
         /* create A/V packet */
-        if ((res = av_new_packet(pkt, sizeof(start_sequence) + len)) < 0)
+        if ((res = av_grow_packet(pkt, sizeof(start_sequence) + len)) < 0)
             return res;
         /* A/V packet: copy start sequence */
-        memcpy(pkt->data, start_sequence, sizeof(start_sequence));
+        memcpy(pkt->data + pos, start_sequence, sizeof(start_sequence));
         /* A/V packet: copy NAL unit data */
-        memcpy(pkt->data + sizeof(start_sequence), buf, len);
+        memcpy(pkt->data + pos + sizeof(start_sequence), buf, len);
 
         break;
     /* aggregated packet (AP) - with two or more NAL units */
@@ -322,8 +322,7 @@ static int hevc_handle_packet(AVFormatContext *ctx, PayloadContext *rtp_hevc_ctx
         new_nal_header[0] = (rtp_pl[0] & 0x81) | (fu_type << 1);
         new_nal_header[1] = rtp_pl[1];
 
-        res = ff_h264_handle_frag_packet(&rtp_hevc_ctx->frag, pkt, buf, len,
-                                         first_fragment, last_fragment,
+        res = ff_h264_handle_frag_packet(pkt, buf, len, first_fragment,
                                          new_nal_header, sizeof(new_nal_header));
 
         break;
@@ -340,11 +339,6 @@ static int hevc_handle_packet(AVFormatContext *ctx, PayloadContext *rtp_hevc_ctx
     return res;
 }
 
-static void hevc_close_context(PayloadContext *data)
-{
-    av_freep(&data->frag.data);
-}
-
 const RTPDynamicProtocolHandler ff_hevc_dynamic_handler = {
     .enc_name         = "H265",
     .codec_type       = AVMEDIA_TYPE_VIDEO,
@@ -352,6 +346,5 @@ const RTPDynamicProtocolHandler ff_hevc_dynamic_handler = {
     .need_parsing     = AVSTREAM_PARSE_FULL,
     .priv_data_size   = sizeof(PayloadContext),
     .parse_sdp_a_line = hevc_parse_sdp_line,
-    .close            = hevc_close_context,
     .parse_packet     = hevc_handle_packet,
 };

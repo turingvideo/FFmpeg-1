@@ -42,22 +42,9 @@ int ff_h264_handle_aggregated_packet(AVFormatContext *ctx, PayloadContext *data,
                                      const uint8_t *buf, int len,
                                      int start_skip, int *nal_counters,
                                      int nal_mask);
-
-/** NAL unit that is being put together from its fragments */
-typedef struct RTPFragment {
-    uint8_t *data;
-    unsigned int size; ///< allocated size of data
-    int len;           ///< 0 until the first fragment was received
-} RTPFragment;
-
-/**
- * Add a fragment to frag. Fill pkt with the NAL unit once it is complete,
- * return AVERROR(EAGAIN) before that.
- */
-int ff_h264_handle_frag_packet(RTPFragment *frag, AVPacket *pkt,
-                               const uint8_t *buf, int len,
-                               int start_bit, int end_bit,
-                               const uint8_t *nal_header, int nal_header_len);
+int ff_h264_handle_frag_packet(AVPacket *pkt, const uint8_t *buf, int len,
+                               int start_bit, const uint8_t *nal_header,
+                               int nal_header_len);
 void ff_h264_parse_framesize(AVCodecParameters *par, const char *p);
 
 extern const RTPDynamicProtocolHandler ff_ac3_dynamic_handler;

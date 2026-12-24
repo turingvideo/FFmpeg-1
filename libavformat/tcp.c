@@ -31,6 +31,12 @@
 #if HAVE_POLL_H
 #include <poll.h>
 #endif
+#if HAVE_SYS_TIME_H
+#include <sys/time.h>
+#endif
+#ifndef MSG_DONTWAIT
+#define MSG_DONTWAIT 0
+#endif
 
 typedef struct TCPContext {
     const AVClass *class;
@@ -45,6 +51,7 @@ typedef struct TCPContext {
     int read_ahead_size;
     uint8_t *read_ahead;        ///< received but not yet returned to the caller
     int read_ahead_pos, read_ahead_len;
+    int recv_waits;             ///< the socket blocks, for a short time
 #if !HAVE_WINSOCK2_H
     int tcp_mss;
 #endif /* !HAVE_WINSOCK2_H */
@@ -213,6 +220,16 @@ static int tcp_open(URLContext *h, const char *uri, int flags)
     h->is_streamed = 1;
     s->fd = fd;
 
+#if !HAVE_WINSOCK2_H
+    if (s->read_ahead_size > 0) {
+        // Save the poll() before each recv(). The timeout is there to check the
+        // interrupt callback, see retry_transfer_wrapper().
+        struct timeval tv = { .tv_usec = 100000 };
+        s->recv_waits = !setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) &&
+                        !ff_socket_nonblock(fd, 0);
+    }
+#endif
+
     freeaddrinfo(ai);
     return 0;
 
@@ -251,13 +268,14 @@ static int tcp_read(URLContext *h, uint8_t *buf, int size)
         if (buffered && !s->read_ahead &&
             !(s->read_ahead = av_malloc(s->read_ahead_size)))
             return AVERROR(ENOMEM);
-        if (!(h->flags & AVIO_FLAG_NONBLOCK)) {
+        if (!(h->flags & AVIO_FLAG_NONBLOCK) && !s->recv_waits) {
             ret = ff_network_wait_fd_timeout(s->fd, 0, h->rw_timeout, &h->interrupt_callback);
             if (ret)
                 return ret;
         }
         ret = recv(s->fd, buffered ? s->read_ahead : buf,
-                   buffered ? s->read_ahead_size : size, 0);
+                   buffered ? s->read_ahead_size : size,
+                   h->flags & AVIO_FLAG_NONBLOCK ? MSG_DONTWAIT : 0);
         if (ret == 0)
             return AVERROR_EOF;
         if (ret < 0)
@@ -283,7 +301,7 @@ static int tcp_write(URLContext *h, const uint8_t *buf, int size)
         if (ret)
             return ret;
     }
-    ret = send(s->fd, buf, size, MSG_NOSIGNAL);
+    ret = send(s->fd, buf, size, MSG_NOSIGNAL | (s->recv_waits ? MSG_DONTWAIT : 0));
     return ret < 0 ? ff_neterrno() : ret;
 }
 
