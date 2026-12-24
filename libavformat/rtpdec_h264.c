@@ -48,7 +48,6 @@ struct PayloadContext {
     uint8_t profile_iop;
     uint8_t level_idc;
     int packetization_mode;
-    RTPFragment frag;
 #ifdef DEBUG
     int packet_types_received[32];
 #endif
@@ -212,6 +211,7 @@ int ff_h264_handle_aggregated_packet(AVFormatContext *ctx, PayloadContext *data,
     int pass         = 0;
     int total_length = 0;
     uint8_t *dst     = NULL;
+    int pos          = pkt->size;
     int ret;
 
     // first we are going to figure out the total size
@@ -253,50 +253,33 @@ int ff_h264_handle_aggregated_packet(AVFormatContext *ctx, PayloadContext *data,
         if (pass == 0) {
             /* now we know the total size of the packet (with the
              * start sequences added) */
-            if ((ret = av_new_packet(pkt, total_length)) < 0)
+            if ((ret = av_grow_packet(pkt, total_length)) < 0)
                 return ret;
-            dst = pkt->data;
+            dst = pkt->data + pos;
         }
     }
 
     return 0;
 }
 
-static int append_fragment(RTPFragment *frag, const uint8_t *buf, int len)
-{
-    uint8_t *data = av_fast_realloc(frag->data, &frag->size, (size_t)frag->len + len);
-    if (!data)
-        return AVERROR(ENOMEM);
-    frag->data = data;
-    memcpy(data + frag->len, buf, len);
-    frag->len += len;
-    return 0;
-}
-
-int ff_h264_handle_frag_packet(RTPFragment *frag, AVPacket *pkt,
-                               const uint8_t *buf, int len,
-                               int start_bit, int end_bit,
-                               const uint8_t *nal_header, int nal_header_len)
+int ff_h264_handle_frag_packet(AVPacket *pkt, const uint8_t *buf, int len,
+                               int start_bit, const uint8_t *nal_header,
+                               int nal_header_len)
 {
     int ret;
-
+    int tot_len = len;
+    int pos = pkt->size;
+    if (start_bit)
+        tot_len += sizeof(start_sequence) + nal_header_len;
+    if ((ret = av_grow_packet(pkt, tot_len)) < 0)
+        return ret;
     if (start_bit) {
-        frag->len = 0;
-        if ((ret = append_fragment(frag, start_sequence, sizeof(start_sequence))) < 0 ||
-            (ret = append_fragment(frag, nal_header, nal_header_len)) < 0)
-            return ret;
-    } else if (!frag->len) {
-        return AVERROR(EAGAIN); // the start of this NAL unit was lost
+        memcpy(pkt->data + pos, start_sequence, sizeof(start_sequence));
+        pos += sizeof(start_sequence);
+        memcpy(pkt->data + pos, nal_header, nal_header_len);
+        pos += nal_header_len;
     }
-    if ((ret = append_fragment(frag, buf, len)) < 0)
-        return ret;
-    if (!end_bit)
-        return AVERROR(EAGAIN);
-
-    if ((ret = av_new_packet(pkt, frag->len)) < 0)
-        return ret;
-    memcpy(pkt->data, frag->data, frag->len);
-    frag->len = 0;
+    memcpy(pkt->data + pos, buf, len);
     return 0;
 }
 
@@ -323,8 +306,7 @@ static int h264_handle_packet_fu_a(AVFormatContext *ctx, PayloadContext *data, A
 
     if (start_bit && nal_counters)
         nal_counters[nal_type & nal_mask]++;
-    return ff_h264_handle_frag_packet(&data->frag, pkt, buf, len, start_bit,
-                                      fu_header & 0x40, &nal, 1);
+    return ff_h264_handle_frag_packet(pkt, buf, len, start_bit, &nal, 1);
 }
 
 // return 0 on packet, no more left, 1 on packet, 1 on partial packet
@@ -335,6 +317,7 @@ static int h264_handle_packet(AVFormatContext *ctx, PayloadContext *data,
 {
     uint8_t nal;
     uint8_t type;
+    int pos = pkt->size;
     int result = 0;
 
     if (!len) {
@@ -351,10 +334,10 @@ static int h264_handle_packet(AVFormatContext *ctx, PayloadContext *data,
     switch (type) {
     case 0:                    // undefined, but pass them through
     case 1:
-        if ((result = av_new_packet(pkt, len + sizeof(start_sequence))) < 0)
+        if ((result = av_grow_packet(pkt, len + sizeof(start_sequence))) < 0)
             return result;
-        memcpy(pkt->data, start_sequence, sizeof(start_sequence));
-        memcpy(pkt->data + sizeof(start_sequence), buf, len);
+        memcpy(pkt->data + pos, start_sequence, sizeof(start_sequence));
+        memcpy(pkt->data + pos + sizeof(start_sequence), buf, len);
         COUNT_NAL_TYPE(data, nal);
         break;
 
@@ -394,7 +377,6 @@ static int h264_handle_packet(AVFormatContext *ctx, PayloadContext *data,
 
 static void h264_close_context(PayloadContext *data)
 {
-    av_freep(&data->frag.data);
 #ifdef DEBUG
     int ii;
 

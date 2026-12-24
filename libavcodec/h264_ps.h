@@ -131,13 +131,14 @@ typedef struct PPS {
     uint8_t data[4096];
     size_t data_size;
 
+    AVBufferRef *sps_ref;
+    const SPS   *sps;
+
+    /* The rest is not allocated if H264ParamSets.no_dequant is set. */
     uint32_t dequant4_buffer[6][QP_MAX_NUM + 1][16];
     uint32_t dequant8_buffer[6][QP_MAX_NUM + 1][64];
     uint32_t(*dequant4_coeff[6])[16];
     uint32_t(*dequant8_coeff[6])[64];
-
-    AVBufferRef *sps_ref;
-    const SPS   *sps;
 } PPS;
 
 typedef struct H264ParamSets {
@@ -150,6 +151,7 @@ typedef struct H264ParamSets {
     const SPS *sps;
 
     int overread_warning_printed[2];
+    int no_dequant;     ///< leave out the dequantisation tables, 165 kB per PPS
 } H264ParamSets;
 
 /**

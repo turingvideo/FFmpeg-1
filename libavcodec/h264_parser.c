@@ -280,7 +280,9 @@ static inline int parse_nal_units(AVCodecParserContext *s,
     if (!buf_size)
         return 0;
 
-    av_fast_padded_malloc(&rbsp.rbsp_buffer, &rbsp.rbsp_buffer_alloc_size, buf_size);
+    // not av_fast_padded_malloc(), only the start of this is ever written
+    av_fast_malloc(&rbsp.rbsp_buffer, &rbsp.rbsp_buffer_alloc_size,
+                   (size_t)buf_size + AV_INPUT_BUFFER_PADDING_SIZE);
     if (!rbsp.rbsp_buffer)
         return AVERROR(ENOMEM);
 
@@ -681,6 +683,7 @@ static av_cold int init(AVCodecParserContext *s)
 
     p->reference_dts = AV_NOPTS_VALUE;
     p->last_frame_num = INT_MAX;
+    p->ps.no_dequant = 1;
     ff_h264dsp_init(&p->h264dsp, 8, 1);
     return 0;
 }

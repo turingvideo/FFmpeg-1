@@ -75,7 +75,7 @@ enum RTMPPacketSize {
  * bytes allocated in front of RTMPPacket.data, so that the chunk header can be
  * put there and sent together with the payload
  */
-#define RTMP_HEADROOM 16
+#define RTMP_HEADROOM 32
 
 /**
  * structure for holding RTMP packets

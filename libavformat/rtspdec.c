@@ -551,6 +551,8 @@ static int rtsp_read_play(AVFormatContext *s)
                 if (!rtpctx)
                     continue;
                 ff_rtp_reset_packet_queue(rtpctx);
+                if (rtpctx->au && rt->state == RTSP_STATE_SEEKING)
+                    av_packet_unref(rtpctx->au);
                 rtpctx->last_rtcp_ntp_time  = AV_NOPTS_VALUE;
                 rtpctx->first_rtcp_ntp_time = AV_NOPTS_VALUE;
                 rtpctx->base_timestamp      = 0;
@@ -800,7 +802,7 @@ int ff_rtsp_tcp_read_packet(AVFormatContext *s, RTSPStream **prtsp_st,
     int id, len, i, ret;
     RTSPStream *rtsp_st;
 
-    av_log(s, AV_LOG_TRACE, "tcp_read_packet:\n");
+    ff_dlog(s, "tcp_read_packet:\n");
 redo:
     for (;;) {
         RTSPMessageHeader reply;
@@ -819,7 +821,7 @@ redo:
         return AVERROR(EIO);
     id  = buf[0];
     len = AV_RB16(buf + 1);
-    av_log(s, AV_LOG_TRACE, "id=%d len=%d\n", id, len);
+    ff_dlog(s, "id=%d len=%d\n", id, len);
     if (len > buf_size || len < 8)
         goto redo;
     /* get the data */

@@ -35,6 +35,7 @@
 #include "internal.h"
 
 #define MIN_FEEDBACK_INTERVAL 200000 /* 200 ms in us */
+#define MIN_AU_BUFFER_SIZE    16384 /* enough for most access units */
 
 static const RTPDynamicProtocolHandler l24_dynamic_handler = {
     .enc_name   = "L24",
@@ -694,6 +695,56 @@ static void finalize_packet(RTPDemuxContext *s, AVPacket *pkt, uint32_t timestam
                    s->base_timestamp;
 }
 
+static int return_access_unit(RTPDemuxContext *s, AVPacket *pkt)
+{
+    AVPacket *au = s->au;
+
+    // give back what was allocated in excess, it does not matter if this fails
+    av_buffer_realloc(&au->buf, (size_t)au->size + AV_INPUT_BUFFER_PADDING_SIZE);
+    au->data = au->buf->data;
+    av_packet_move_ref(pkt, au);
+    finalize_packet(s, pkt, s->au_timestamp);
+    return 0;
+}
+
+/**
+ * Add an RTP packet to the access unit. pkt is only filled, and 0 returned, once
+ * an access unit is complete: after the packet with the marker bit or, if that
+ * one is missing, when a packet with another timestamp arrives.
+ */
+static int add_to_access_unit(RTPDemuxContext *s, AVPacket *pkt, uint32_t timestamp,
+                              const uint8_t *buf, int len, uint16_t seq, int flags)
+{
+    AVPacket *au = s->au;
+    size_t size;
+    int ret, rv = AVERROR(EAGAIN);
+
+    if (au->size && timestamp != s->au_timestamp)
+        rv = return_access_unit(s, pkt);
+
+    // make room for more than this packet, start codes included
+    size = (size_t)au->size + len + 2 * AV_INPUT_BUFFER_PADDING_SIZE;
+    if (!au->buf || au->buf->size < size) {
+        if ((ret = av_buffer_realloc(&au->buf, FFMAX(2 * size, MIN_AU_BUFFER_SIZE))) < 0)
+            return ret;
+        au->data = au->buf->data;
+    }
+
+    // the time origin has to be known before the first sender report
+    if (!s->base_timestamp && s->last_rtcp_ntp_time == AV_NOPTS_VALUE)
+        s->base_timestamp = timestamp;
+    s->au_timestamp = timestamp;
+
+    ret = s->handler->parse_packet(s->ic, s->dynamic_protocol_context, s->st, au,
+                                   &timestamp, buf, len, seq, flags);
+    if (au->size && AV_RB32(au->data) != 1)
+        au->size = 0; // fragments of a NAL unit whose start was lost
+    if (rv)
+        rv = au->size && flags & RTP_FLAG_MARKER ? return_access_unit(s, pkt) :
+             ret < 0 ? ret : AVERROR(EAGAIN);
+    return rv;
+}
+
 static int rtp_parse_packet_internal(RTPDemuxContext *s, AVPacket *pkt,
                                      const uint8_t *buf, int len)
 {
@@ -757,6 +808,9 @@ static int rtp_parse_packet_internal(RTPDemuxContext *s, AVPacket *pkt,
         len -= ext;
         buf += ext;
     }
+
+    if (s->au)
+        return add_to_access_unit(s, pkt, timestamp, buf, len, seq, flags);
 
     if (s->handler && s->handler->parse_packet) {
         rv = s->handler->parse_packet(s->ic, s->dynamic_protocol_context,
@@ -960,6 +1014,7 @@ int ff_rtp_parse_packet(RTPDemuxContext *s, AVPacket *pkt,
 void ff_rtp_parse_close(RTPDemuxContext *s)
 {
     ff_rtp_reset_packet_queue(s);
+    av_packet_free(&s->au);
     ff_srtp_free(&s->srtp);
     av_free(s);
 }
