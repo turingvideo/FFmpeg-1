@@ -74,11 +74,13 @@ static const AVCodec *find_probe_decoder(AVFormatContext *s, const AVStream *st,
     /* Other parts of the code assume this decoder to be used for h264,
      * so force it if possible. */
     if (codec_id == AV_CODEC_ID_H264)
-        return avcodec_find_decoder_by_name("h264");
+        codec = avcodec_find_decoder_by_name("h264");
+    else
 #endif
-
     codec = ff_find_decoder(s, st, codec_id);
-    if (!codec)
+    /* opening a decoder that is not whitelisted would only fail */
+    if (!codec || (s->codec_whitelist &&
+                   av_match_list(codec->name, s->codec_whitelist, ',') <= 0))
         return NULL;
 
     if (codec->capabilities & AV_CODEC_CAP_AVOID_PROBING) {
@@ -712,7 +714,8 @@ static int has_decode_delay_been_guessed(AVStream *st)
 {
     FFStream *const sti = ffstream(st);
     if (st->codecpar->codec_id != AV_CODEC_ID_H264) return 1;
-    if (!sti->info) // if we have left find_stream_info then nb_decoded_frames won't increase anymore for stream copy
+    // without a decoder, or once we have left find_stream_info, nb_decoded_frames won't increase anymore
+    if (!sti->info || sti->info->found_decoder < 0)
         return 1;
 #if CONFIG_H264_DECODER
     if (sti->avctx->has_b_frames &&
@@ -2732,6 +2735,12 @@ int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options)
             ret = extract_extradata(si, st, pkt);
             if (ret < 0)
                 goto unref_then_goto_end;
+        }
+
+        /* Without a decoder only the parser knows the size. */
+        if (sti->info->found_decoder < 0 && sti->parser && !avctx->width) {
+            avctx->width  = sti->parser->width;
+            avctx->height = sti->parser->height;
         }
 
         /* If still no information, we try to open the codec and to
